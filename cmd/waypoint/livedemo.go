@@ -49,7 +49,7 @@ const (
 func runDemo(args []string) error {
 	fs := flag.NewFlagSet("demo", flag.ExitOnError)
 	url := dbFlag(fs)
-	addr := fs.String("addr", defaultDemoAddr(), "listen address (default :$PORT when PORT is set)")
+	addr := fs.String("addr", defaultDemoAddr(), "listen address (:$PORT when PORT is set)")
 	workers := fs.Int("workers", 2, "worker processes to run")
 	steps := fs.Int("steps", 8, "steps per run")
 	stepMs := fs.Int("step-ms", 1500, "how long each step takes, in milliseconds")

@@ -22,10 +22,14 @@ gosu waypoint waypoint demo -addr ":${PORT}" \
   -db "postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:5432/$POSTGRES_DB?sslmode=disable" &
 app=$!
 
-trap 'kill -TERM "$app" 2>/dev/null || true' TERM INT
+stopping=0
+trap 'stopping=1; kill -TERM "$app" 2>/dev/null || true' TERM INT
 status=0
 wait "$app" || status=$?
 wait "$app" 2>/dev/null || true # a signal cuts the first wait short; let the demo finish stopping
 kill -INT "$pg" 2>/dev/null || true
 wait "$pg" || true
+if [ "$stopping" = 1 ]; then
+  exit 0 # asked to stop: a normal end
+fi
 exit "$status"

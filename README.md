@@ -31,7 +31,7 @@ engine, not a replacement for Temporal: see [Limits](#limits).
 
 ## Live demo
 
-![The live demo after a run: worker-2 was killed during step 2, worker-1 finished the run, and every check passed](docs/demo.png)
+![The live demo after a run: worker-2 was killed during step 3, worker-1 finished the run, and every check passed](docs/demo.png)
 
 `waypoint demo` serves a page where you start a run of 8 steps, kill the worker
 process that is running it, and watch another worker take the run over once the

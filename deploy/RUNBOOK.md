@@ -20,6 +20,12 @@ There are two ways to host it. Both cost nothing.
 Render is the quicker start; the Oracle VM is the better demo once it exists
 (no one-minute wait for the first visitor).
 
+Both are small. Measured with Docker on a laptop on 2026-12-05, after a run
+with a kill: the demo container (the demo and its two workers) used 14 MiB of
+memory, PostgreSQL 60 MiB and Caddy 12 MiB. The all-in-one image for Render,
+limited to 512 MB and 0.1 CPU like Render's free plan, was healthy 13 seconds
+after starting, used 58 MiB, and passed the self-test.
+
 Whichever you use, check it from your laptop when it is up. This runs the
 same test as CI: it starts a run, kills its worker during step 3 and checks
 the result.
