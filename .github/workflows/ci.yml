@@ -33,3 +33,45 @@ jobs:
         run: |
           go build -o waypoint ./cmd/waypoint
           go run ./cmd/crashtest -bin ./waypoint -runs 500 -steps 10 -db "$WAYPOINT_TEST_DATABASE_URL"
+      - name: Live demo self-test (start a run, kill its worker, check the result)
+        run: ./waypoint demo -selftest -step-ms 800 -db "$WAYPOINT_TEST_DATABASE_URL"
+
+  # The deploy files are checked the way a user runs them: build each image,
+  # start it, and run the demo self-test against it over HTTP.
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build -o waypoint ./cmd/waypoint
+
+      - name: Quick start (docker compose up)
+        run: |
+          docker compose up -d --build --wait
+          ./waypoint demo -check http://localhost:8080
+          docker compose exec -T demo waypoint start -workflow order -id order-ci -wait
+          docker compose exec -T demo waypoint show order-ci
+          docker compose down -v
+
+      - name: VM stack (deploy/compose.yml, Caddy on plain HTTP)
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          POSTGRES_PASSWORD: ci0only0password
+          HTTP_PORT: "8081"
+          HTTPS_PORT: "8443"
+        run: |
+          docker compose up -d --build --wait
+          ../waypoint demo -check http://localhost:8081
+          docker compose down -v
+
+      - name: All-in-one image (deploy/render/Dockerfile)
+        run: |
+          docker build -f deploy/render/Dockerfile -t waypoint-allinone .
+          docker run -d --name allinone -p 10000:10000 waypoint-allinone
+          for i in $(seq 60); do curl -fs http://localhost:10000/healthz && break; sleep 1; done
+          ./waypoint demo -check http://localhost:10000
+          docker stop allinone
+          docker logs allinone | tail -20

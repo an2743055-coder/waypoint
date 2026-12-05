@@ -2,7 +2,7 @@ package waypoint
 
 // Tests that need PostgreSQL run only when WAYPOINT_TEST_DATABASE_URL is set:
 //
-//	docker compose up -d
+//	docker compose up -d postgres
 //	WAYPOINT_TEST_DATABASE_URL=postgres://waypoint:waypoint@localhost:5433/waypoint?sslmode=disable go test ./...
 //
 // Each test gets its own schema, so tests can run in parallel without seeing
@@ -387,6 +387,42 @@ func TestActivityRetriesThenSucceeds(t *testing.T) {
 	}
 	if n != 3 {
 		t.Fatalf("succeeded on attempt %d, want 3", n)
+	}
+}
+
+// WhoRan returns the identity of the worker that ran it.
+func WhoRan(ctx context.Context) (string, error) {
+	info, _ := GetActivityInfo(ctx)
+	return info.Worker, nil
+}
+
+func WhoRanWorkflow(ctx Context) (string, error) {
+	var s string
+	err := ctx.ExecuteActivity(WhoRan).Get(&s)
+	return s, err
+}
+
+func TestActivityInfoNamesWorker(t *testing.T) {
+	db := testDB(t)
+	w := NewWorker(db, WorkerOptions{PollInterval: 10 * time.Millisecond, Logger: quietLogger, Identity: "worker-test"})
+	w.RegisterWorkflow(WhoRanWorkflow)
+	w.RegisterActivity(WhoRan)
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.Run(runCtx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	ctx := waitCtx(t)
+	run, err := NewClient(db).StartWorkflow(ctx, "who-1", WhoRanWorkflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := run.Get(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "worker-test" {
+		t.Fatalf("ActivityInfo.Worker = %q, want worker-test", got)
 	}
 }
 
