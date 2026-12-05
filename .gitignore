@@ -1,0 +1,6 @@
+/bin/
+/waypoint
+*.exe
+*.test
+*.out
+linkcheck-reports/

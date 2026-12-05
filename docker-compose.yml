@@ -1,0 +1,13 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: waypoint
+      POSTGRES_PASSWORD: waypoint
+      POSTGRES_DB: waypoint
+    ports:
+      - "5433:5432"   # 5433 on the host, so it does not clash with a local PostgreSQL
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "waypoint"]
+      interval: 2s
+      retries: 15

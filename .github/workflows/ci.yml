@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: waypoint
+          POSTGRES_PASSWORD: waypoint
+          POSTGRES_DB: waypoint
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U waypoint"
+          --health-interval 2s
+          --health-retries 15
+    env:
+      WAYPOINT_TEST_DATABASE_URL: postgres://waypoint:waypoint@localhost:5433/waypoint?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - name: Tests with the race detector
+        run: go test -race -count=1 ./...
+      - name: Crash test (kill a worker every 3s)
+        run: |
+          go build -o waypoint ./cmd/waypoint
+          go run ./cmd/crashtest -bin ./waypoint -runs 500 -steps 10 -db "$WAYPOINT_TEST_DATABASE_URL"
