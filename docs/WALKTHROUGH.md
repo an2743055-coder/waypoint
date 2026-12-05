@@ -8,7 +8,7 @@ the code on purpose and watch a test fail.
 Before starting, run one order and look at its history:
 
 ```sh
-docker compose up -d
+docker compose up -d postgres  # only the database: your own worker should run the steps
 go build -o bin/waypoint ./cmd/waypoint
 bin/waypoint worker            # terminal 1
 bin/waypoint start -workflow order -wait   # terminal 2

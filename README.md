@@ -25,8 +25,29 @@ Kill the worker during the 10-second sleep, start a new one, and the run
 finishes without charging the card again.
 
 It is built to learn how engines like Temporal work inside: event sourcing,
-deterministic replay, leases and fencing. The engine is about 1,600 lines of Go (with comments) and
-has no dependencies besides pgx.
+deterministic replay, leases and fencing. The engine is about 1,600 lines of Go
+(with comments) and has no dependencies besides pgx. It is a learning-scale
+engine, not a replacement for Temporal: see [Limits](#limits).
+
+## Live demo
+
+![The live demo after a run: worker-2 was killed during step 2, worker-1 finished the run, and every check passed](docs/demo.png)
+
+`waypoint demo` serves a page where you start a run of 8 steps, kill the worker
+process that is running it, and watch another worker take the run over once the
+dead worker's lease runs out. When the run ends, the page checks the database:
+every step recorded exactly once, every side effect done, and nothing written by
+the killed process after it died. To run it on your machine you only need Docker:
+
+```sh
+git clone https://github.com/an2743055-coder/waypoint.git
+cd waypoint
+docker compose up --build        # then open http://localhost:8080
+```
+
+`waypoint demo -selftest` does the same without a browser (CI runs it on every
+push), and `waypoint demo -check <url>` runs it against a demo that is already
+deployed. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) explains how to host it for free.
 
 ## Proof: the crash test
 
@@ -49,16 +70,39 @@ crashtest: 1000 runs x 10 steps, 4 workers x 8, killing one every 3s
 PASS
 ```
 
-Without kills, the same load takes 22.2s (450 steps/s). Measured on a Windows
-laptop with PostgreSQL 17 in Docker. Each step sleeps 20–80 ms to act like a
-real call. CI runs a smaller version of this test on every push.
+Measured on a Windows laptop with PostgreSQL 17 in Docker; each step sleeps
+20–80 ms to act like a real call. Every run so far has passed. Across four runs
+with kills, throughput was 344–350 steps/s and 0–6 steps of 10,000 ran a second
+time. Across four runs without kills it was 307–450 steps/s: on a laptop that is
+busy with other work, the background load moves this number more than the kills
+do. The test is about correctness, not speed. CI runs a 500-run version of it on
+every push.
 
 ## Quick start
 
-You need Go 1.25 or newer and Docker.
+### With Docker only
+
+From a fresh clone:
 
 ```sh
-docker compose up -d                   # PostgreSQL on localhost:5433
+docker compose up --build -d --wait                       # PostgreSQL + the live demo on :8080
+docker compose exec demo waypoint start -workflow order -wait
+docker compose exec demo waypoint show <run-id>           # the run's full history
+docker compose down -v                                    # stop and delete everything
+```
+
+The order workflow charges a pretend card (it fails 30% of the time, so you
+will often see retries in the history), sleeps 10 seconds on a durable timer,
+and sends a pretend receipt. The demo's two workers run it. If port 8080 or
+5433 is taken, set `DEMO_PORT` or `POSTGRES_PORT` before `docker compose up`.
+
+### With Go
+
+You need Go 1.25 or newer and Docker. Here you run the worker yourself, so you
+can kill it.
+
+```sh
+docker compose up -d postgres          # only PostgreSQL, on localhost:5433
 go build -o bin/waypoint ./cmd/waypoint
 
 bin/waypoint worker                    # terminal 1
@@ -160,13 +204,34 @@ Workflow code must make the same choices every time it is replayed:
 - do not start goroutines inside a workflow; start several activities and
   then `Get` them to run steps in parallel.
 
-## Limits (v1)
+## Limits
 
-- Workflow history is replayed in full on every step; very long workflows get slower.
-  A real engine caches the workflow in memory between steps.
-- No cancellation, signals, child workflows or versioning API yet.
-- Activities are routed to any worker that registered them; there are no task queues.
-- PostgreSQL only.
+Waypoint is a learning-scale engine. It shows how durable execution works and
+proves its core guarantees under crashes, but it is not a Temporal
+replacement and has not been run in production. What it does not do:
+
+- **No workflow cache.** Every step replays the whole history from the start,
+  so a run with thousands of steps gets slower with each one. Temporal keeps
+  workflows in memory between steps and replays only after a crash.
+- **No signals, queries, cancellation, child workflows, `continue-as-new`,
+  schedules or versioning API.** Changing a workflow's code under running
+  runs is only detected (`ErrNonDeterministic`), not supported.
+- **No task queues.** Any worker that registered a function may run it;
+  you cannot route work to particular machines.
+- **One PostgreSQL database is the queue and the history.** Workers poll it
+  (every 200 ms when idle, by default), so it does not scale past what one
+  database can take, and an idle worker reacts to new work after up to one
+  poll interval. Timers fire with the same granularity.
+- **Activities run at least once.** Exactly-once effects need the outside
+  system to honour `waypoint.IdempotencyKey`.
+- **No retention or archiving.** Histories stay until you delete them (the
+  live demo deletes its own runs after an hour).
+- **No authentication, encryption of payloads, or multi-tenancy.** The
+  history page (`waypoint server`) is for your own machine. The live demo is
+  built to be public, but it has no accounts, only rate limits.
+- **Determinism is checked at replay time, not at compile time.** Nothing
+  stops workflow code from calling `time.Now()`; the rules below are on you.
+- **Tested on PostgreSQL 17 only**, on Linux (CI) and Windows.
 
 ## Layout
 
@@ -179,8 +244,16 @@ worker.go       the polling loop, activity attempts, retries
 client.go       StartWorkflow, Run.Get, Describe, ListRuns
 registry.go     function names, argument and result encoding
 retry.go        RetryPolicy and ActivityOptions
-demo/           example workflows
-cmd/waypoint    CLI and history web page
+demo/           example workflows, including the live demo's
+cmd/waypoint    CLI, history web page and live demo (livedemo.go, livedemo.html)
 cmd/crashtest   the crash test
+deploy/         hosting the live demo: a VM with Caddy, or Render (RUNBOOK.md)
 docs/WALKTHROUGH.md   a guided tour of the code
 ```
+
+## Releases
+
+Binaries of `waypoint` and `crashtest` for Linux, macOS and Windows are on the
+[releases page](https://github.com/an2743055-coder/waypoint/releases). Pushing
+a `v*` tag builds them in CI (`.github/workflows/release.yml`), with the notes
+from `docs/releases/`.

@@ -1,0 +1,13 @@
+# Render Blueprint for the live demo on Render's free plan (see deploy/RUNBOOK.md).
+# PostgreSQL runs inside the same container: Render's free databases expire
+# after 30 days, and the demo's data does not need to last.
+services:
+  - type: web
+    name: waypoint-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: false
