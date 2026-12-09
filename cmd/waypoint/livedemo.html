@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waypoint live demo: kill a worker mid-run</title>
+<meta name="description" content="Start a workflow run, kill the worker process running it, and watch another worker finish it with no step lost or recorded twice.">
+<style>
+  :root {
+    --bg: #0a0b0d; --surface: #111316; --surface-2: #171a1e; --ink: #eeefe9; --muted: #9a9e96;
+    --line: rgba(238, 239, 233, .09); --line-2: rgba(238, 239, 233, .18);
+    --lime: #c8f542; --on-lime: #0a0b0d; --warn: #ff6a4d; --amber: #f5c542;
+    --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+    --text: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--text); }
+  a { color: var(--ink); text-underline-offset: 3px; }
+  a:hover { color: var(--lime); }
+  header, main, footer { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+  header { display: flex; align-items: center; gap: 12px; padding-top: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 700; font-size: 18px; text-decoration: none; }
+  .tag { font: 12px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--lime); }
+  header nav { margin-left: auto; display: flex; gap: 18px; font-size: 14px; }
+  h1 { font-size: clamp(28px, 5vw, 44px); line-height: 1.1; margin: 40px 0 14px; letter-spacing: -.02em; }
+  .hl { color: var(--lime); }
+  .intro p { color: var(--muted); max-width: 680px; margin: 0 0 8px; }
+  h2 { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .14em; color: var(--muted); margin: 0 0 14px; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin: 22px 0; }
+  .workers { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .worker { border: 1px solid var(--line-2); border-radius: 8px; padding: 12px 14px; background: var(--surface-2); transition: border-color .2s; }
+  .worker .wname { font: 600 15px var(--mono); display: flex; align-items: center; gap: 8px; }
+  .worker .wname::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 10px var(--lime); }
+  .worker.dead { border-color: var(--warn); }
+  .worker.dead .wname::before { background: var(--warn); box-shadow: none; }
+  .worker .wstate, .worker .wlease { font: 13px var(--mono); color: var(--muted); }
+  .worker.dead .wstate { color: var(--warn); }
+  .note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+  .runhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 14px; }
+  .runhead h2 { margin: 0; }
+  .runhead code { font: 14px var(--mono); color: var(--ink); text-transform: none; letter-spacing: 0; }
+  .badge { font: 12px var(--mono); padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line-2); }
+  .badge.running { color: var(--amber); border-color: var(--amber); }
+  .badge.completed { color: var(--lime); border-color: var(--lime); }
+  .badge.failed { color: var(--warn); border-color: var(--warn); }
+  .badge:empty { display: none; }
+  .mono { font-family: var(--mono); font-size: 13px; }
+  .muted { color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 18px 0 6px; }
+  .btn { font: 600 15px var(--text); border-radius: 8px; padding: 11px 18px; border: 1px solid transparent; cursor: pointer; }
+  .btn:disabled { opacity: .35; cursor: not-allowed; }
+  .btn.lime { background: var(--lime); color: var(--on-lime); }
+  .btn.warn { background: transparent; color: var(--warn); border-color: var(--warn); }
+  .btn.warn:not(:disabled) { background: var(--warn); color: #140604; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(255, 106, 77, .18); } }
+  @media (prefers-reduced-motion: reduce) { .btn.warn:not(:disabled) { animation: none; } }
+  .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .auto { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .msg { min-height: 1.5em; font-size: 14px; margin: 4px 0 12px; color: var(--muted); }
+  .msg.err { color: var(--warn); }
+  .steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+  @media (min-width: 760px) { .steps { grid-template-columns: repeat(var(--n, 8), minmax(0, 1fr)); } }
+  .step { border: 1px solid var(--line); border-radius: 8px; padding: 10px; min-height: 92px; background: var(--surface-2); position: relative; }
+  .step b { display: block; font: 600 13px var(--mono); color: var(--muted); margin-bottom: 4px; }
+  .step .who { font: 13px var(--mono); }
+  .step .sub { font: 12px var(--mono); color: var(--muted); }
+  .step.done { border-color: rgba(200, 245, 66, .45); }
+  .step.done b { color: var(--lime); }
+  .step.running, .step.queued, .step.retrying { border-color: var(--amber); }
+  .step.running b { color: var(--amber); }
+  .step.orphan { border-color: var(--warn); border-style: dashed; }
+  .step.orphan .who { color: var(--warn); }
+  .step.failed { border-color: var(--warn); }
+  .step .killmark { position: absolute; top: 8px; right: 8px; font: 11px var(--mono); color: var(--warn); }
+  .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--warn); }
+  .checks { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 8px; }
+  .checks li { padding: 10px 12px 10px 38px; border-radius: 8px; background: var(--surface-2); position: relative; font-size: 15px; }
+  .checks li::before { position: absolute; left: 13px; top: 9px; font: 700 15px var(--mono); }
+  .checks .pass::before { content: '✓'; color: var(--lime); }
+  .checks .fail::before { content: '✗'; color: var(--warn); }
+  .checks .info::before { content: 'i'; color: var(--muted); }
+  .checks .fail { color: var(--warn); }
+  .checks .info { color: var(--muted); }
+  details { margin-top: 18px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font: 13px var(--mono); }
+  td, th { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  tr.kill td { color: var(--warn); }
+  td.t { color: var(--muted); white-space: nowrap; width: 5.5em; }
+  .explain ul { margin: 0; padding-left: 20px; color: var(--muted); }
+  .explain li { margin: 6px 0; }
+  .explain b { color: var(--ink); font-weight: 600; }
+  footer { color: var(--muted); font-size: 13px; padding-top: 10px; padding-bottom: 40px; }
+  .empty { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="https://github.com/an2743055-coder/waypoint">Waypoint</a>
+  <span class="tag">live demo</span>
+  <nav><a href="https://yeager.in/vinod/waypoint">Case study</a><a href="https://github.com/an2743055-coder/waypoint">Code</a></nav>
+</header>
+<main>
+  <section class="intro">
+    <h1>Kill the worker.<br><span class="hl">The run still finishes.</span></h1>
+    <p>Waypoint is a small durable workflow engine written in Go on PostgreSQL. Start a run of
+      <span id="nSteps">8</span> steps, then kill the worker process that is running it. Another worker
+      picks the run up from the last finished step: no step is lost, and none is recorded twice.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="wh">
+    <h2 id="wh">Workers</h2>
+    <div class="workers" id="workers"><p class="empty">Connecting…</p></div>
+    <p class="note" id="shared"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="rh">
+    <div class="runhead">
+      <h2 id="rh">Your run</h2> <code id="runId"></code>
+      <span id="status" class="badge"></span>
+      <span id="elapsed" class="mono muted"></span>
+    </div>
+    <div class="actions">
+      <button id="startBtn" class="btn lime" type="button">Start a run</button>
+      <button id="killBtn" class="btn warn" type="button" disabled>Kill the worker running it</button>
+      <label class="auto"><input type="checkbox" id="autoKill"> or kill it for me at step 3</label>
+    </div>
+    <p id="msg" class="msg" role="status" aria-live="polite"></p>
+    <ol class="steps" id="steps"></ol>
+    <ul class="checks" id="checks" aria-live="polite"></ul>
+    <details id="historyBox">
+      <summary>History: what the database recorded, plus the kills</summary>
+      <table><thead><tr><th>Time</th><th>#</th><th>Event</th><th>Detail</th></tr></thead><tbody id="historyRows"></tbody></table>
+      <p class="note"><a id="jsonLink" href="#">This run's raw history as JSON</a>, the format replay tests use.</p>
+    </details>
+  </section>
+
+  <section class="panel explain" aria-labelledby="eh">
+    <h2 id="eh">What happens when you click Kill</h2>
+    <ul>
+      <li>The demo ends the worker process at once (SIGKILL), like a power cut: <b>no cleanup and no goodbye</b>.</li>
+      <li>The step it was running is still <b>leased</b> to the dead worker for up to <span id="leaseS">4</span> seconds. Until the lease runs out, no other worker may take it.</li>
+      <li>Then another worker claims the step, <b>replays the run's history</b> to rebuild where the run was, and carries on. Finished steps are not run again.</li>
+      <li>A dead or stalled worker cannot save a stale result: every write checks its lease token (<b>fencing</b>). A killed worker restarts <span id="restartS">10</span> seconds later.</li>
+      <li>Steps run <b>at least once</b>. If the killed worker had already done a step's work, the step does it again, and its idempotency key lets the outside system ignore the repeat. The page counts this.</li>
+    </ul>
+    <p class="note">This demo is shared: other visitors' runs use the same workers, so a kill from someone else can hit your run too. Runs are deleted an hour after they finish.</p>
+  </section>
+</main>
+<footer>Built by Vinod Kumar N · <a href="https://github.com/an2743055-coder/waypoint">source code and crash test</a></footer>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const AUTO_KILL_STEP = 3;
+let runId = null, pollTimer = null, autoKilled = false, killing = false, lastState = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+function say(text, isError) {
+  const m = $('msg');
+  m.textContent = text || '';
+  m.className = 'msg' + (isError ? ' err' : '');
+}
+
+async function api(method, path) {
+  const r = await fetch(path, { method, headers: { Accept: 'application/json' }, cache: 'no-store' });
+  let body = null;
+  try { body = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error((body && body.error) || ('The server answered ' + r.status + '.'));
+  return body;
+}
+
+function renderWorkers(st) {
+  const list = $('workers');
+  list.replaceChildren();
+  for (const w of st.workers) {
+    const card = el('div', 'worker ' + (w.alive ? 'alive' : 'dead'));
+    card.append(el('div', 'wname', w.name));
+    card.append(el('div', 'wstate', w.alive ? 'alive · pid ' + w.pid
+      : 'killed · restarts in ' + secs(w.restart_in_ms || 0)));
+    let lease = w.leases ? 'holds ' + plural(w.leases, 'lease') : 'idle';
+    if (!w.alive) lease = w.leases ? 'still holds ' + plural(w.leases, 'lease') + (w.leases === 1 ? ' until it runs out' : ' until they run out') : 'holds no leases';
+    card.append(el('div', 'wlease', lease));
+    list.append(card);
+  }
+  $('shared').textContent = st.running
+    ? plural(st.running, 'run') + ' in progress right now, from every visitor.'
+    : 'No runs in progress.';
+  $('leaseS').textContent = Math.round(st.lease_ms / 1000);
+  $('restartS').textContent = Math.round(st.restart_after_ms / 1000);
+}
+
+function runningStep(rv) {
+  return rv.steps.find((s) => s.state === 'running') || null;
+}
+
+function renderRun(st) {
+  const rv = st.run;
+  const steps = $('steps'), checks = $('checks'), hist = $('historyRows');
+  if (!rv) {
+    $('runId').textContent = '';
+    $('status').textContent = '';
+    $('status').className = 'badge';
+    $('elapsed').textContent = '';
+    steps.replaceChildren(el('li', 'empty', 'No run yet. Press Start a run.'));
+    checks.replaceChildren();
+    hist.replaceChildren();
+    $('killBtn').disabled = true;
+    return;
+  }
+  $('runId').textContent = rv.id;
+  $('status').textContent = rv.status;
+  $('status').className = 'badge ' + rv.status;
+  $('elapsed').textContent = secs(rv.elapsed_ms);
+  $('nSteps').textContent = rv.steps.length;
+  steps.style.setProperty('--n', Math.min(rv.steps.length, 10));
+  $('jsonLink').href = 'api/runs/' + encodeURIComponent(rv.id) + '/history';
+
+  const killedAt = {};
+  for (const k of rv.kills) if (k.step) killedAt[k.step] = k;
+
+  steps.replaceChildren();
+  for (const s of rv.steps) {
+    let cls = 'step ' + s.state;
+    const li = el('li');
+    li.append(el('b', '', 'Step ' + s.step));
+    if (s.state === 'done') {
+      li.append(el('div', 'who', '✓ ' + s.worker));
+      let sub = 'pid ' + s.pid;
+      if (s.attempts > 1) sub += ' · attempt ' + s.attempts;
+      li.append(el('div', 'sub', sub));
+      if (s.executions > 1) li.append(el('div', 'sub', 'side effect ran ×' + s.executions));
+    } else if (s.state === 'running') {
+      if (s.owner_alive) {
+        li.append(el('div', 'who', 'running on ' + s.worker));
+        if (s.attempts > 1) li.append(el('div', 'sub', 'attempt ' + s.attempts));
+      } else {
+        cls += ' orphan';
+        li.append(el('div', 'who', s.worker + ' is dead'));
+        li.append(el('div', 'sub', 'lease ends in ' + secs(s.lease_left_ms)));
+        const bar = el('div', 'bar'), fill = el('i');
+        fill.style.width = Math.min(100, 100 * s.lease_left_ms / st.lease_ms) + '%';
+        bar.append(fill);
+        li.append(bar);
+      }
+    } else if (s.state === 'queued') {
+      li.append(el('div', 'who', 'waiting for a worker'));
+    } else if (s.state === 'retrying') {
+      li.append(el('div', 'who', 'retrying soon'));
+    } else if (s.state === 'failed') {
+      li.append(el('div', 'who', 'failed'));
+    } else {
+      li.append(el('div', 'sub', 'not started'));
+    }
+    if (killedAt[s.step]) li.append(el('span', 'killmark', '✕ kill'));
+    li.className = cls;
+    steps.append(li);
+  }
+
+  // History, with the kills placed by time.
+  const rows = rv.events.map((e) => ({ at: e.at_ms, e }));
+  for (const k of rv.kills) rows.push({ at: k.at_ms, k });
+  rows.sort((a, b) => a.at - b.at || (a.k ? 1 : -1));
+  hist.replaceChildren();
+  for (const r of rows) {
+    const tr = el('tr', r.k ? 'kill' : '');
+    tr.append(el('td', 't', '+' + secs(r.at)));
+    if (r.k) {
+      tr.append(el('td', '', ''));
+      tr.append(el('td', '', 'worker killed'));
+      tr.append(el('td', '', r.k.worker + ' (pid ' + r.k.pid + ')' + (r.k.step ? ' during step ' + r.k.step : ' between steps')));
+    } else {
+      const e = r.e;
+      let detail = '';
+      if (e.type === 'ActivityScheduled') detail = 'step ' + e.step;
+      if (e.type === 'ActivityCompleted') detail = 'step ' + e.step + ' by ' + e.worker + ' (pid ' + e.pid + ')' + (e.attempts > 1 ? ', attempt ' + e.attempts : '');
+      if (e.type === 'ActivityFailed') detail = 'step ' + e.step + ' failed';
+      tr.append(el('td', '', String(e.seq)));
+      tr.append(el('td', '', e.type));
+      tr.append(el('td', '', detail));
+    }
+    hist.append(tr);
+  }
+
+  checks.replaceChildren();
+  for (const c of rv.checks || []) checks.append(el('li', c.level, c.text));
+  if (rv.status === 'failed') checks.append(el('li', 'fail', 'The run failed: ' + rv.error));
+
+  const cur = runningStep(rv);
+  const kb = $('killBtn');
+  kb.disabled = killing || rv.status !== 'running' || !cur || !cur.owner_alive;
+  kb.textContent = cur && cur.owner_alive ? 'Kill ' + cur.worker + ' now' : 'Kill the worker running it';
+
+  if (rv.status === 'running' && $('autoKill').checked && !autoKilled && cur && cur.owner_alive && cur.step >= AUTO_KILL_STEP) {
+    autoKilled = true;
+    kill();
+  }
+  if (rv.status !== 'running' && lastState && lastState.run && lastState.run.status === 'running') {
+    say(rv.status === 'completed' ? 'The run finished. The checks below come from the database.' : 'The run ended: ' + rv.status + '.');
+  }
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  let st = null;
+  try {
+    st = await api('GET', 'api/state' + (runId ? '?run=' + encodeURIComponent(runId) : ''));
+    renderWorkers(st);
+    if (st.run_error) say(st.run_error, true);
+    renderRun(st);
+    lastState = st;
+  } catch (e) {
+    say('Cannot reach the demo server: ' + e.message, true);
+  }
+  const active = st && st.run && st.run.status === 'running';
+  pollTimer = setTimeout(poll, active ? 400 : 2000);
+}
+
+async function start() {
+  const b = $('startBtn');
+  b.disabled = true;
+  say('Starting a run…');
+  try {
+    const r = await api('POST', 'api/runs');
+    runId = r.id;
+    autoKilled = false;
+    history.replaceState(null, '', '#run=' + encodeURIComponent(runId));
+    say($('autoKill').checked
+      ? 'Run started. The page will kill its worker at step ' + AUTO_KILL_STEP + '.'
+      : 'Run started. Now kill the worker running it.');
+  } catch (e) {
+    say(e.message, true);
+  } finally {
+    b.disabled = false;
+    b.textContent = 'Start another run';
+    poll();
+  }
+}
+
+async function kill() {
+  if (!runId || killing) return;
+  killing = true;
+  $('killBtn').disabled = true;
+  try {
+    const k = await api('POST', 'api/runs/' + encodeURIComponent(runId) + '/kill');
+    say('Killed ' + k.worker + ' (pid ' + k.pid + ')' + (k.step ? ' during step ' + k.step : '') +
+      '. Its lease has to run out before another worker may take the step over.');
+  } catch (e) {
+    say(e.message, true);
+  } finally {
+    killing = false;
+    poll();
+  }
+}
+
+$('startBtn').addEventListener('click', start);
+$('killBtn').addEventListener('click', kill);
+const m = /run=([A-Za-z0-9._-]{1,64})/.exec(location.hash);
+if (m) runId = m[1];
+poll();
+</script>
+</body>
+</html>

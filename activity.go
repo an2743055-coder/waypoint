@@ -9,8 +9,9 @@ import (
 type ActivityInfo struct {
 	WorkflowID   string
 	ActivityName string
-	ScheduledSeq int // seq of the ActivityScheduled event; stays the same across retries
-	Attempt      int // 1 for the first try
+	ScheduledSeq int    // seq of the ActivityScheduled event; stays the same across retries
+	Attempt      int    // 1 for the first try
+	Worker       string // identity of the worker running this attempt
 }
 
 type activityEnvKey struct{}

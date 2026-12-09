@@ -1,0 +1,6 @@
+# DOMAIN is a host name such as waypoint.example.com (Caddy gets a
+# certificate for it automatically) or :80 for plain HTTP on the VM's IP.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy demo:8080
+}

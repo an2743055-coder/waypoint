@@ -111,4 +111,5 @@ func Register(w *waypoint.Worker) {
 		StartToCloseTimeout: 5 * time.Second,
 		RetryPolicy:         waypoint.RetryPolicy{InitialInterval: 100 * time.Millisecond, BackoffCoefficient: 2, MaxInterval: 2 * time.Second},
 	})
+	registerLive(w)
 }

@@ -5,6 +5,8 @@
 //	waypoint start   -workflow order|steps|links [-id ID] [-input JSON] [-steps N] [-sources a,b] [-wait]
 //	waypoint show    ID [-json]
 //	waypoint server  [-addr :8080]
+//	waypoint demo    [-addr :8080] [-workers 2] [-selftest]
+//	waypoint version
 //
 // Every command takes -db, or reads DATABASE_URL.
 package main
@@ -14,6 +16,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -27,6 +30,9 @@ import (
 )
 
 const defaultDB = "postgres://waypoint:waypoint@localhost:5433/waypoint?sslmode=disable"
+
+// version is set at build time: go build -ldflags "-X main.version=v0.1.0".
+var version = "dev"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -45,6 +51,10 @@ func main() {
 		err = runShow(args)
 	case "server":
 		err = runServer(args)
+	case "demo":
+		err = runDemo(args)
+	case "version", "-version", "--version":
+		fmt.Println("waypoint", version)
 	default:
 		usage()
 	}
@@ -62,7 +72,9 @@ commands:
   worker    run a worker with the demo workflows
   start     start a demo workflow
   show      print a run's history
-  server    serve the run history web page`)
+  server    serve the run history web page
+  demo      serve the live demo: start a run, kill its worker, watch it finish
+  version   print the version`)
 	os.Exit(2)
 }
 
@@ -110,6 +122,8 @@ func runWorker(args []string) error {
 	lease := fs.Duration("lease", 30*time.Second, "workflow task lease")
 	poll := fs.Duration("poll", 200*time.Millisecond, "poll interval when idle")
 	quiet := fs.Bool("quiet", false, "log warnings and errors only")
+	identity := fs.String("identity", "", "name shown as the lease owner (default host:pid)")
+	stdinEOF := fs.Bool("exit-on-stdin-eof", false, "stop when stdin closes (used by waypoint demo, so workers end with it)")
 	fs.Parse(args)
 
 	level := slog.LevelInfo
@@ -120,6 +134,12 @@ func runWorker(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *stdinEOF {
+		go func() {
+			io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 	db, err := open(ctx, *url)
 	if err != nil {
 		return err
@@ -127,7 +147,7 @@ func runWorker(args []string) error {
 	defer db.Close()
 
 	w := waypoint.NewWorker(db, waypoint.WorkerOptions{
-		Concurrency: *concurrency, WorkflowTaskLease: *lease, PollInterval: *poll, Logger: logger,
+		Concurrency: *concurrency, WorkflowTaskLease: *lease, PollInterval: *poll, Logger: logger, Identity: *identity,
 	})
 	demo.Register(w)
 	return w.Run(ctx)

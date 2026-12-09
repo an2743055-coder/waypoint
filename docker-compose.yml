@@ -1,3 +1,7 @@
+# docker compose up --build         PostgreSQL + the live demo on http://localhost:8080
+# docker compose up -d postgres     PostgreSQL only, for running waypoint with Go
+#
+# Set POSTGRES_PORT or DEMO_PORT if 5433 or 8080 is taken on your machine.
 services:
   postgres:
     image: postgres:17-alpine
@@ -6,8 +10,22 @@ services:
       POSTGRES_PASSWORD: waypoint
       POSTGRES_DB: waypoint
     ports:
-      - "5433:5432"   # 5433 on the host, so it does not clash with a local PostgreSQL
+      - "${POSTGRES_PORT:-5433}:5432"   # 5433 on the host, so it does not clash with a local PostgreSQL
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "waypoint"]
+      interval: 2s
+      retries: 15
+
+  demo:
+    build: .
+    environment:
+      DATABASE_URL: postgres://waypoint:waypoint@postgres:5432/waypoint?sslmode=disable
+    ports:
+      - "${DEMO_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 2s
       retries: 15

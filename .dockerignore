@@ -1,0 +1,9 @@
+.git
+.github
+bin
+dist
+linkcheck-reports
+deploy/.env
+*.exe
+*.test
+*.out

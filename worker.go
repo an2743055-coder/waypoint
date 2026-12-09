@@ -259,6 +259,7 @@ func (w *Worker) callActivity(ctx context.Context, t *task, def activityDef, raw
 			ActivityName: t.activityName,
 			ScheduledSeq: t.eventSeq,
 			Attempt:      t.attempt,
+			Worker:       w.opts.Identity,
 		},
 		heartbeat: heartbeat,
 	}
